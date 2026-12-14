@@ -1,0 +1,2332 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Malac-Bújócska 3D | Multiplayer Farm Játék</title>
+    <!-- Tailwind CSS a modern felülethez -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js 3D motor -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- PeerJS WebRTC P2P multiplayerhez (szerver nélkül, GitHub Pages kompatibilis) -->
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <!-- Google Fonts: Fredoka és Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #1a2e1a;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        h1, h2, h3, .font-display {
+            font-family: 'Fredoka', sans-serif;
+        }
+        #game-canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            position: fixed;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+        .glass-panel {
+            background: rgba(24, 34, 24, 0.82);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+        }
+        .crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            width: 24px;
+            height: 24px;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 20;
+        }
+        .crosshair::before, .crosshair::after {
+            content: '';
+            position: absolute;
+            background: rgba(255, 255, 255, 0.9);
+            box-shadow: 0 0 4px rgba(0,0,0,0.8);
+        }
+        .crosshair::before {
+            top: 11px; left: 2px; width: 20px; height: 2px;
+        }
+        .crosshair::after {
+            left: 11px; top: 2px; width: 2px; height: 20px;
+        }
+        .crosshair-dot {
+            position: absolute;
+            top: 10px; left: 10px;
+            width: 4px; height: 4px;
+            background: #ef4444;
+            border-radius: 50%;
+        }
+        @keyframes pulse-warn {
+            0%, 100% { transform: scale(1); opacity: 0.9; }
+            50% { transform: scale(1.06); opacity: 1; }
+        }
+        .animate-warn {
+            animation: pulse-warn 1.2s infinite ease-in-out;
+        }
+        /* Mobil virtuális joystick */
+        #mobile-controls {
+            touch-action: none;
+        }
+    </style>
+</head>
+<body class="text-stone-100">
+
+    <!-- 3D Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Értesítési üzenet doboz (alert() helyett) -->
+    <div id="toast-container" class="fixed top-5 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none w-full max-w-md px-4"></div>
+
+    <!-- Vadász Célkereszt -->
+    <div id="hunter-crosshair" class="crosshair hidden">
+        <div class="crosshair-dot"></div>
+    </div>
+
+    <!-- FŐMENÜ / LOBBY -->
+    <div id="menu-overlay" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/40">
+        <div class="glass-panel rounded-3xl max-w-xl w-full p-6 sm:p-8 text-center relative overflow-hidden">
+            <!-- Díszítő fejléc -->
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/30 text-amber-300 text-xs font-semibold uppercase tracking-wider mb-3">
+                <span>🐷 3D Farm Social Deduction</span>
+            </div>
+            <h1 class="text-4xl sm:text-5xl font-bold text-white tracking-tight mb-2 drop-shadow">
+                Malac-Bújócska <span class="text-amber-400">3D</span>
+            </h1>
+            <p class="text-stone-300 text-sm sm:text-base mb-6">
+                Vegyülj el a karám disznói között, vagy vadászd le a csalókat! De vigyázz: időnként bűzfelhő árulja el a játékos malacokat...
+            </p>
+
+            <!-- Név megadása -->
+            <div id="setup-view">
+                <div class="mb-5 text-left">
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-stone-400 mb-1.5 ml-1">Játékos neved</label>
+                    <input type="text" id="player-name-input" maxlength="16" placeholder="Pl. RöfiKirály" 
+                        class="w-full px-4 py-3 rounded-xl bg-stone-900/80 border border-stone-700 text-white placeholder-stone-500 focus:outline-none focus:border-amber-400 transition">
+                </div>
+
+                <!-- Fő akció gombok -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                    <button id="btn-create-room" class="py-3.5 px-5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-stone-950 font-bold text-base shadow-lg shadow-orange-950/50 transition transform active:scale-95 flex items-center justify-center gap-2">
+                        <span>🏠 Szoba létrehozása</span>
+                    </button>
+                    <button id="btn-solo-practice" class="py-3.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-base shadow-lg shadow-emerald-950/50 transition transform active:scale-95 flex items-center justify-center gap-2">
+                        <span>🎯 Gyakorló mód (Egyedül)</span>
+                    </button>
+                </div>
+
+                <!-- Csatlakozás szobakóddal -->
+                <div class="pt-4 border-t border-stone-700/70">
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-stone-400 mb-2 text-left ml-1">Csatlakozás meglévő szobához</label>
+                    <div class="flex gap-2">
+                        <input type="text" id="join-code-input" maxlength="8" placeholder="Szobakód (pl. A7K9)" 
+                            class="flex-1 px-4 py-3 rounded-xl bg-stone-900/80 border border-stone-700 text-white uppercase tracking-widest font-mono text-center placeholder-stone-500 focus:outline-none focus:border-amber-400 transition">
+                        <button id="btn-join-room" class="px-6 py-3 rounded-xl bg-stone-700 hover:bg-stone-600 text-white font-semibold transition active:scale-95">
+                            Csatlakozás
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Gyors szabályok -->
+                <div class="mt-6 p-3.5 rounded-2xl bg-stone-900/60 border border-stone-800 text-left text-xs text-stone-300 space-y-1.5">
+                    <div class="font-bold text-amber-400 flex items-center gap-1.5">📜 Játékszabályok röviden:</div>
+                    <p>• <strong class="text-white">1 Vadász</strong> figyel a karám széléről/belsejéből: töltényeinek száma = <span class="text-amber-300 font-semibold">(Játékosok száma + 2)</span>.</p>
+                    <p>• <strong class="text-pink-300">Többiek (Disznók)</strong>: Ugyanúgy néztek ki, mint a 26 AI malac! Mozogjatok, turkáljatok, röfögjetek természetesen.</p>
+                    <p>• <strong class="text-lime-400">Bűz-jelzés</strong>: 16 másodpercenként (vagy hosszú egy helyben álláskor) enyhe zöldes-barna pára száll fel a játékos malacokról!</p>
+                </div>
+            </div>
+
+            <!-- LOBBY VÁRÓTEREM (Ha létrejött vagy csatlakozott a szoba) -->
+            <div id="lobby-view" class="hidden text-left">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-stone-900/90 border border-amber-500/30 mb-5">
+                    <div>
+                        <span class="text-xs text-stone-400 uppercase font-semibold">Szobakód (oszd meg másokkal):</span>
+                        <div class="flex items-center gap-2 mt-0.5">
+                            <span id="display-room-code" class="text-2xl font-mono font-bold text-amber-400 tracking-widest">----</span>
+                            <button id="btn-copy-code" class="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-xs font-semibold border border-amber-500/30 transition">
+                                📋 Másolás
+                            </button>
+                        </div>
+                    </div>
+                    <div class="text-right">
+                        <span id="connection-status" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/20 text-emerald-300">
+                            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Online P2P
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Játékos lista -->
+                <div class="mb-4">
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="text-xs font-semibold uppercase tracking-wider text-stone-400">Játékosok a karámban (<span id="player-count">1</span>)</span>
+                        <span class="text-xs text-amber-300/80" id="ammo-preview">Vadász lőszer: 3 db</span>
+                    </div>
+                    <div id="lobby-player-list" class="space-y-2 max-h-48 overflow-y-auto pr-1">
+                        <!-- Dinamikusan töltődik -->
+                    </div>
+                </div>
+
+                <!-- Host beállítások -->
+                <div id="host-controls" class="space-y-3 pt-3 border-t border-stone-700/70">
+                    <div class="flex items-center justify-between text-sm">
+                        <span class="text-stone-300">Vadász kiválasztása:</span>
+                        <select id="hunter-select" class="px-3 py-1.5 rounded-lg bg-stone-900 border border-stone-700 text-white text-sm focus:outline-none focus:border-amber-400">
+                            <option value="random">🎲 Véletlenszerű</option>
+                        </select>
+                    </div>
+                    <button id="btn-start-game" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-400 hover:to-green-500 text-white font-bold text-lg shadow-lg transition transform active:scale-95">
+                        🚀 Játék indítása!
+                    </button>
+                </div>
+
+                <div id="client-wait-msg" class="hidden text-center py-3 text-sm text-amber-300 animate-pulse">
+                    Várakozás a szobagazdára, hogy elindítsa a kört...
+                </div>
+
+                <button id="btn-leave-room" class="mt-3 w-full py-2 rounded-xl bg-stone-800/80 hover:bg-stone-700 text-stone-400 hover:text-white text-xs font-medium transition">
+                    ← Kilépés a főmenübe
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- JÁTÉK KÖZBENI HUD -->
+    <div id="game-hud" class="fixed inset-0 z-20 pointer-events-none hidden flex flex-col justify-between p-4 sm:p-6">
+        <!-- Felső sáv: Szerep, Lőszer / Állapot, Időzítő -->
+        <div class="flex flex-wrap items-start justify-between gap-3">
+            <!-- Bal felső: Szerep kártya -->
+            <div class="glass-panel rounded-2xl px-4 py-3 flex items-center gap-3 pointer-events-auto">
+                <div id="hud-role-icon" class="text-3xl">🐷</div>
+                <div>
+                    <div class="text-[10px] uppercase tracking-wider text-stone-400 font-bold">A te szereped</div>
+                    <div id="hud-role-name" class="text-lg font-display font-bold text-pink-300 leading-tight">Rejtőzködő Disznó</div>
+                    <div id="hud-role-sub" class="text-xs text-stone-300">Maradj életben!</div>
+                </div>
+            </div>
+
+            <!-- Középső: Bűz-hullám visszaszámláló és kör idő -->
+            <div class="glass-panel rounded-2xl px-4 py-2.5 text-center mx-auto sm:mx-0">
+                <div class="flex items-center gap-4">
+                    <div>
+                        <div class="text-[10px] uppercase tracking-wider text-stone-400 font-bold">Kör idő</div>
+                        <div id="hud-round-timer" class="text-lg font-mono font-bold text-white">03:00</div>
+                    </div>
+                    <div class="h-7 w-px bg-stone-700"></div>
+                    <div>
+                        <div class="text-[10px] uppercase tracking-wider text-stone-400 font-bold">Bűz-jelzés</div>
+                        <div id="hud-stink-timer" class="text-lg font-mono font-bold text-lime-400">15 mp</div>
+                    </div>
+                </div>
+                <div id="stink-active-banner" class="hidden mt-1 text-xs font-bold text-lime-300 animate-warn">
+                    💨 BŰZFELHŐ AKTÍV! Mozogj!
+                </div>
+            </div>
+
+            <!-- Jobb felső: Töltények & Élő malacok -->
+            <div class="glass-panel rounded-2xl px-4 py-3 flex items-center gap-4 pointer-events-auto">
+                <div>
+                    <div class="text-[10px] uppercase tracking-wider text-stone-400 font-bold">Vadász lőszer</div>
+                    <div id="hud-ammo-icons" class="flex items-center gap-1 mt-1 text-base">
+                        <!-- Töltény ikonok -->
+                    </div>
+                </div>
+                <div class="h-8 w-px bg-stone-700"></div>
+                <div class="text-right">
+                    <div class="text-[10px] uppercase tracking-wider text-stone-400 font-bold">Élő játékos 🐷</div>
+                    <div id="hud-alive-pigs" class="text-xl font-display font-bold text-pink-300">1 / 1</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Alsó sáv: Irányítási tippek & Akció gombok -->
+        <div class="flex flex-col sm:flex-row items-center justify-between gap-3">
+            <!-- Irányítás súgó -->
+            <div class="glass-panel rounded-xl px-4 py-2 text-xs text-stone-300 hidden md:flex items-center gap-4">
+                <span id="controls-hint-pig">
+                    <strong class="text-white">WASD / Nyilak:</strong> Mozgás • <strong class="text-white">Egér húzás:</strong> Kamera forgatás • <strong class="text-amber-300">R / Space:</strong> Röfögés & Turkálás
+                </span>
+                <span id="controls-hint-hunter" class="hidden">
+                    <strong class="text-white">Kattintás a karámra:</strong> Lövés! • <strong class="text-white">Jobb klikk / WASD:</strong> Körbenézés és mozgás a karám körül
+                </span>
+            </div>
+
+            <!-- Disznó akció gombok (Mobilon és desktopon is kattintható) -->
+            <div id="pig-action-buttons" class="flex items-center gap-2 pointer-events-auto">
+                <button id="btn-pig-oink" class="px-4 py-2.5 rounded-xl bg-pink-600/90 hover:bg-pink-500 text-white font-bold text-sm shadow-lg border border-pink-400/30 active:scale-95 transition">
+                    🐽 Röfögés (R)
+                </button>
+                <button id="btn-pig-snuffle" class="px-4 py-2.5 rounded-xl bg-amber-600/90 hover:bg-amber-500 text-white font-bold text-sm shadow-lg border border-amber-400/30 active:scale-95 transition">
+                    🌱 Turkálás (Space)
+                </button>
+            </div>
+
+            <!-- Hang némítás gomb -->
+            <button id="btn-toggle-sound" class="pointer-events-auto px-3 py-2 rounded-xl glass-panel text-stone-200 hover:text-white text-xs font-semibold">
+                🔊 Hang: BE
+            </button>
+        </div>
+
+        <!-- Mobil érintőképernyős irányító (csak érintőképernyőn jelenik meg) -->
+        <div id="mobile-controls" class="sm:hidden fixed bottom-20 left-5 w-28 h-28 rounded-full bg-white/10 border border-white/20 pointer-events-auto flex items-center justify-center">
+            <div id="mobile-joystick-knob" class="w-11 h-11 rounded-full bg-amber-400/80 shadow-lg"></div>
+        </div>
+    </div>
+
+    <!-- KÖR VÉGE EREDMÉNYJELZŐ MODAL -->
+    <div id="gameover-overlay" class="fixed inset-0 z-40 hidden flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div class="glass-panel rounded-3xl max-w-md w-full p-7 text-center">
+            <div id="gameover-emoji" class="text-6xl mb-3">🏆</div>
+            <h2 id="gameover-title" class="text-3xl font-display font-bold text-amber-400 mb-2">A Disznók Nyertek!</h2>
+            <p id="gameover-reason" class="text-stone-300 text-sm mb-5">A vadásznak elfogyott az összes tölténye!</p>
+            
+            <div id="gameover-summary" class="bg-stone-900/80 rounded-2xl p-4 mb-6 text-left text-xs space-y-2 border border-stone-800">
+                <!-- Játékosok és szerepek felfedése -->
+            </div>
+
+            <button id="btn-back-to-lobby" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-stone-950 font-bold text-base shadow-lg transition">
+                🔄 Vissza a szobába / Új kör
+            </button>
+        </div>
+    </div>
+
+    <script>
+    /**
+     * MALAC-BÚJÓCSKA 3D - Teljes böngészős multiplayer farm játék
+     * Technológia: Three.js (3D grafika, részecskék, árnyékok) + PeerJS (WebRTC P2P) + Web Audio API (szintetizált hangok)
+     */
+
+    // ==========================================
+    // 1. HANGMOTOR (Web Audio API - külső fájl nélkül)
+    // ==========================================
+    class SoundEngine {
+        constructor() {
+            this.ctx = null;
+            this.enabled = true;
+            this.ambienceTimer = null;
+        }
+
+        init() {
+            if (!this.ctx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                this.ctx = new AudioContext();
+            }
+            if (this.ctx.state === 'suspended') {
+                this.ctx.resume();
+            }
+        }
+
+        toggle() {
+            this.enabled = !this.enabled;
+            return this.enabled;
+        }
+
+        // Röfögés szintetizálása (fűrészfog hullám + szűrő moduláció)
+        playOink(pitchScale = 1.0) {
+            if (!this.enabled) return;
+            this.init();
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            const filter = this.ctx.createBiquadFilter();
+
+            osc.type = 'sawtooth';
+            const baseFreq = (115 + Math.random() * 35) * pitchScale;
+            osc.frequency.setValueAtTime(baseFreq, now);
+            osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.45, now + 0.09);
+            osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.85, now + 0.24);
+
+            filter.type = 'bandpass';
+            filter.frequency.setValueAtTime(420, now);
+            filter.Q.value = 3.5;
+
+            gain.gain.setValueAtTime(0.01, now);
+            gain.gain.linearRampToValueAtTime(0.18, now + 0.04);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+            osc.connect(filter);
+            filter.connect(gain);
+            gain.connect(this.ctx.destination);
+
+            osc.start(now);
+            osc.stop(now + 0.3);
+        }
+
+        // Puskalövés (fehér zaj robbanás + mély ütés)
+        playGunshot() {
+            if (!this.enabled) return;
+            this.init();
+            const now = this.ctx.currentTime;
+
+            // Zaj buffer
+            const bufferSize = this.ctx.sampleRate * 0.45;
+            const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.09));
+            }
+
+            const noise = this.ctx.createBufferSource();
+            noise.buffer = buffer;
+
+            const filter = this.ctx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.setValueAtTime(1800, now);
+            filter.frequency.exponentialRampToValueAtTime(180, now + 0.4);
+
+            const gain = this.ctx.createGain();
+            gain.gain.setValueAtTime(0.45, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+
+            noise.connect(filter);
+            filter.connect(gain);
+            gain.connect(this.ctx.destination);
+            noise.start(now);
+
+            // Mély dörej
+            const sub = this.ctx.createOscillator();
+            const subGain = this.ctx.createGain();
+            sub.type = 'triangle';
+            sub.frequency.setValueAtTime(130, now);
+            sub.frequency.exponentialRampToValueAtTime(32, now + 0.25);
+            subGain.gain.setValueAtTime(0.4, now);
+            subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+            sub.connect(subGain);
+            subGain.connect(this.ctx.destination);
+            sub.start(now);
+            sub.stop(now + 0.26);
+        }
+
+        // Találat (játékos disznó eltalálva)
+        playHitSuccess() {
+            if (!this.enabled) return;
+            this.init();
+            const now = this.ctx.currentTime;
+            [523.25, 659.25, 783.99].forEach((freq, idx) => {
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+                gain.gain.setValueAtTime(0.15, now + idx * 0.08);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.25);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now + idx * 0.08);
+                osc.stop(now + idx * 0.08 + 0.26);
+            });
+        }
+
+        // Mellélövés / AI malac eltalálva (figyelmeztető mély hang)
+        playMiss() {
+            if (!this.enabled) return;
+            this.init();
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(160, now);
+            osc.frequency.linearRampToValueAtTime(95, now + 0.3);
+            gain.gain.setValueAtTime(0.15, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.33);
+        }
+
+        // Bűz-jelzés figyelmeztető hang
+        playStinkAlert() {
+            if (!this.enabled) return;
+            this.init();
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(340, now);
+            osc.frequency.exponentialRampToValueAtTime(220, now + 0.35);
+            gain.gain.setValueAtTime(0.08, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.37);
+        }
+
+        // Madárcsicsergés háttérhez
+        playBirdChirp() {
+            if (!this.enabled || !this.ctx) return;
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sine';
+            const f = 2200 + Math.random() * 1200;
+            osc.frequency.setValueAtTime(f, now);
+            osc.frequency.exponentialRampToValueAtTime(f * 1.25, now + 0.06);
+            osc.frequency.exponentialRampToValueAtTime(f * 0.9, now + 0.12);
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.linearRampToValueAtTime(0.025, now + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.14);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.15);
+        }
+
+        startAmbience() {
+            if (this.ambienceTimer) clearInterval(this.ambienceTimer);
+            this.ambienceTimer = setInterval(() => {
+                if (this.enabled && Math.random() < 0.45) {
+                    this.playBirdChirp();
+                }
+            }, 3500);
+        }
+    }
+
+    const sound = new SoundEngine();
+
+    // ==========================================
+    // 2. UI SEGÉDFÜGGVÉNYEK
+    // ==========================================
+    function showToast(message, type = 'info') {
+        const container = document.getElementById('toast-container');
+        const el = document.createElement('div');
+        const colors = {
+            info: 'bg-stone-900/95 border-stone-700 text-stone-100',
+            success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200',
+            warn: 'bg-amber-950/95 border-amber-500/50 text-amber-200',
+            danger: 'bg-red-950/95 border-red-500/50 text-red-200'
+        };
+        el.className = `px-4 py-3 rounded-2xl border shadow-xl text-sm font-medium text-center transition-all duration-300 transform translate-y-0 ${colors[type] || colors.info}`;
+        el.textContent = message;
+        container.appendChild(el);
+        setTimeout(() => {
+            el.style.opacity = '0';
+            el.style.transform = 'translateY(-10px)';
+            setTimeout(() => el.remove(), 300);
+        }, 3200);
+    }
+
+    // ==========================================
+    // 3. THREE.JS 3D VILÁG ÉS KARÁM ÉPÍTÉSE
+    // ==========================================
+    const PEN_SIZE = 34; // Karám mérete (-17 .. +17)
+    const PEN_HALF = PEN_SIZE / 2;
+    const AI_PIG_COUNT = 26;
+
+    let scene, camera, renderer, clock;
+    let sunLight, hemiLight;
+    let raycaster = new THREE.Raycaster();
+    let mouseNDC = new THREE.Vector2();
+
+    // Játék objektumok tárolói
+    const pigMeshes = new Map(); // id -> { group, head, legs, tail, isPlayer, name, alive, stinkTimer, idleTime, targetPos, state, stateTimer, snuffleAnim }
+    const stinkParticles = []; // Bűz részecskék tömbje
+    const bulletTraces = []; // Lövedék nyomvonalak
+    let hunterMesh = null;
+    let penObstacles = []; // Vályú, szalmabálák ütközéshez
+
+    function initThree() {
+        const canvas = document.getElementById('game-canvas');
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87ceeb);
+        scene.fog = new THREE.FogExp2(0xc8e3d4, 0.011);
+
+        camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 220);
+        camera.position.set(0, 14, 24);
+        camera.lookAt(0, 0, 0);
+
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.08;
+
+        clock = new THREE.Clock();
+
+        // Fények (Meleg délutáni napsütés + lágy égbolt fény)
+        hemiLight = new THREE.HemisphereLight(0xfff5e4, 0x4a6b36, 0.68);
+        hemiLight.position.set(0, 40, 0);
+        scene.add(hemiLight);
+
+        sunLight = new THREE.DirectionalLight(0xfff0d4, 1.35);
+        sunLight.position.set(25, 38, 22);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.near = 5;
+        sunLight.shadow.camera.far = 110;
+        const d = 28;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        sunLight.shadow.bias = -0.0005;
+        scene.add(sunLight);
+
+        buildFarmEnvironment();
+
+        window.addEventListener('resize', onWindowResize);
+    }
+
+    function onWindowResize() {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    // Hangulatos farm és karám felépítése
+    function buildFarmEnvironment() {
+        penObstacles = [];
+
+        // 1. Külső zöld legelő talaj
+        const outerGroundGeo = new THREE.PlaneGeometry(260, 260);
+        const outerGroundMat = new THREE.MeshStandardMaterial({ color: 0x568238, roughness: 0.9 });
+        const outerGround = new THREE.Mesh(outerGroundGeo, outerGroundMat);
+        outerGround.rotation.x = -Math.PI / 2;
+        outerGround.position.y = -0.05;
+        outerGround.receiveShadow = true;
+        scene.add(outerGround);
+
+        // 2. Karám földes-sáros talaja
+        const penGroundGeo = new THREE.PlaneGeometry(PEN_SIZE, PEN_SIZE);
+        const penGroundMat = new THREE.MeshStandardMaterial({ color: 0x7c5838, roughness: 0.95 });
+        const penGround = new THREE.Mesh(penGroundGeo, penGroundMat);
+        penGround.rotation.x = -Math.PI / 2;
+        penGround.receiveShadow = true;
+        scene.add(penGround);
+
+        // 3. Sárfoltok (fényesebb, sötétebb barna foltok a karámban)
+        const mudMat = new THREE.MeshStandardMaterial({ color: 0x4d331f, roughness: 0.35, metalness: 0.05 });
+        const mudSpots = [
+            { x: -6, z: -5, r: 3.4 }, { x: 7, z: 4, r: 4.1 },
+            { x: -2, z: 8, r: 2.8 }, { x: 5, z: -8, r: 3.0 }, { x: 0, z: 0, r: 2.4 }
+        ];
+        mudSpots.forEach(s => {
+            const mud = new THREE.Mesh(new THREE.CircleGeometry(s.r, 20), mudMat);
+            mud.rotation.x = -Math.PI / 2;
+            mud.position.set(s.x, 0.015, s.z);
+            mud.receiveShadow = true;
+            scene.add(mud);
+        });
+
+        // 4. Fűcsomók a karámban és kívül
+        const grassMat = new THREE.MeshStandardMaterial({ color: 0x4b7a2c, roughness: 0.85 });
+        const bladeGeo = new THREE.ConeGeometry(0.14, 0.55, 4);
+        for (let i = 0; i < 160; i++) {
+            const tuft = new THREE.Group();
+            const isInside = i < 65;
+            const range = isInside ? PEN_HALF - 1.2 : 55;
+            let gx = (Math.random() * 2 - 1) * range;
+            let gz = (Math.random() * 2 - 1) * range;
+            if (!isInside && Math.abs(gx) < PEN_HALF + 1.5 && Math.abs(gz) < PEN_HALF + 1.5) continue;
+
+            for (let b = 0; b < 4; b++) {
+                const blade = new THREE.Mesh(bladeGeo, grassMat);
+                blade.position.set((Math.random() - 0.5) * 0.35, 0.25, (Math.random() - 0.5) * 0.35);
+                blade.rotation.set((Math.random() - 0.5) * 0.4, Math.random() * Math.PI, (Math.random() - 0.5) * 0.4);
+                tuft.add(blade);
+            }
+            tuft.position.set(gx, 0, gz);
+            scene.add(tuft);
+        }
+
+        // 5. Fa kerítés a karám körül
+        const woodMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.85 });
+        const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x69411d, roughness: 0.9 });
+        const postGeo = new THREE.BoxGeometry(0.35, 1.8, 0.35);
+        const railGeoH = new THREE.BoxGeometry(PEN_SIZE + 0.4, 0.18, 0.12);
+        const railGeoV = new THREE.BoxGeometry(0.12, 0.18, PEN_SIZE + 0.4);
+
+        const steps = 10;
+        const stepSize = PEN_SIZE / steps;
+        for (let i = 0; i <= steps; i++) {
+            const pos = -PEN_HALF + i * stepSize;
+            [
+                [pos, -PEN_HALF], [pos, PEN_HALF],
+                [-PEN_HALF, pos], [PEN_HALF, pos]
+            ].forEach(([px, pz]) => {
+                const post = new THREE.Mesh(postGeo, darkWoodMat);
+                post.position.set(px, 0.9, pz);
+                post.castShadow = true;
+                post.receiveShadow = true;
+                scene.add(post);
+            });
+        }
+
+        // Vízszintes kerítéslécek
+        [0.55, 1.25].forEach(h => {
+            [-PEN_HALF, PEN_HALF].forEach(z => {
+                const rail = new THREE.Mesh(railGeoH, woodMat);
+                rail.position.set(0, h, z);
+                rail.castShadow = true;
+                scene.add(rail);
+            });
+            [-PEN_HALF, PEN_HALF].forEach(x => {
+                const rail = new THREE.Mesh(railGeoV, woodMat);
+                rail.position.set(x, h, 0);
+                rail.castShadow = true;
+                scene.add(rail);
+            });
+        });
+
+        // 6. Szalmabálák a karámban (fedezék és dekoráció)
+        const strawMat = new THREE.MeshStandardMaterial({ color: 0xe6b84c, roughness: 0.9 });
+        const balePositions = [
+            { x: -11, z: -10, rot: 0.2 },
+            { x: -9.3, z: -10.5, rot: -0.1 },
+            { x: -10.2, z: -10.2, y: 1.4, rot: 0.4 }, // Második szint
+            { x: 11.5, z: 9.5, rot: 0.6 },
+            { x: 10.5, z: -11.5, rot: -0.3 }
+        ];
+        const baleGeo = new THREE.BoxGeometry(1.8, 1.0, 1.1);
+        balePositions.forEach(b => {
+            const bale = new THREE.Mesh(baleGeo, strawMat);
+            bale.position.set(b.x, b.y || 0.5, b.z);
+            bale.rotation.y = b.rot;
+            bale.castShadow = true;
+            bale.receiveShadow = true;
+            scene.add(bale);
+            if (!b.y) penObstacles.push({ x: b.x, z: b.z, r: 1.35 });
+        });
+
+        // 7. Etető vályú vízzel/moslékkal
+        const troughGroup = new THREE.Group();
+        const troughBody = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.65, 1.1), darkWoodMat);
+        troughBody.position.y = 0.325;
+        troughBody.castShadow = true;
+        troughBody.receiveShadow = true;
+        troughGroup.add(troughBody);
+
+        const waterMat = new THREE.MeshStandardMaterial({ color: 0x5ca4a9, roughness: 0.15, metalness: 0.2 });
+        const water = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.1, 0.85), waterMat);
+        water.position.y = 0.62;
+        troughGroup.add(water);
+        troughGroup.position.set(-10, 0, 8);
+        troughGroup.rotation.y = 0.35;
+        scene.add(troughGroup);
+        penObstacles.push({ x: -10, z: 8, r: 1.8 });
+
+        // 8. Háttérben nagy piros fa pajta + siló
+        const barnGroup = new THREE.Group();
+        const barnRed = new THREE.MeshStandardMaterial({ color: 0xa8322d, roughness: 0.8 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0x3b3534, roughness: 0.85 });
+        const trimMat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.7 });
+
+        const barnBase = new THREE.Mesh(new THREE.BoxGeometry(16, 8, 11), barnRed);
+        barnBase.position.y = 4;
+        barnBase.castShadow = true;
+        barnGroup.add(barnBase);
+
+        // Nyeregtető
+        const roofShape = new THREE.Shape();
+        roofShape.moveTo(-8.6, 0);
+        roofShape.lineTo(0, 4.8);
+        roofShape.lineTo(8.6, 0);
+        roofShape.closePath();
+        const roofExtrude = new THREE.ExtrudeGeometry(roofShape, { depth: 11.6, bevelEnabled: false });
+        const roof = new THREE.Mesh(roofExtrude, roofMat);
+        roof.position.set(0, 8, -5.8);
+        roof.castShadow = true;
+        barnGroup.add(roof);
+
+        // Pajta fehér ajtókeret
+        const doorTrim = new THREE.Mesh(new THREE.BoxGeometry(4.2, 5.2, 0.3), trimMat);
+        doorTrim.position.set(0, 2.6, 5.5);
+        barnGroup.add(doorTrim);
+
+        // Siló torony
+        const siloMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.4, metalness: 0.5 });
+        const silo = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 14, 20), siloMat);
+        silo.position.set(10.5, 7, -1);
+        silo.castShadow = true;
+        barnGroup.add(silo);
+        const siloDome = new THREE.Mesh(new THREE.SphereGeometry(2.3, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), barnRed);
+        siloDome.position.set(10.5, 14, -1);
+        barnGroup.add(siloDome);
+
+        barnGroup.position.set(-8, 0, -34);
+        barnGroup.rotation.y = 0.25;
+        scene.add(barnGroup);
+
+        // 9. Stylizált fák a farm körül
+        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3c24, roughness: 0.9 });
+        const foliageMat1 = new THREE.MeshStandardMaterial({ color: 0x3d7a37, roughness: 0.8 });
+        const foliageMat2 = new THREE.MeshStandardMaterial({ color: 0x529443, roughness: 0.8 });
+
+        const treeCoords = [
+            [-26, -15], [-28, 8], [-22, 24], [25, -18], [28, 5], [22, 23],
+            [14, -30], [-32, -28], [32, -28], [0, 32]
+        ];
+        treeCoords.forEach(([tx, tz], idx) => {
+            const tree = new THREE.Group();
+            const scale = 0.85 + (idx % 3) * 0.25;
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 3.6, 8), trunkMat);
+            trunk.position.y = 1.8;
+            trunk.castShadow = true;
+            tree.add(trunk);
+
+            const crown1 = new THREE.Mesh(new THREE.DodecahedronGeometry(2.4, 1), idx % 2 === 0 ? foliageMat1 : foliageMat2);
+            crown1.position.y = 4.6;
+            crown1.castShadow = true;
+            tree.add(crown1);
+
+            const crown2 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.7, 1), foliageMat2);
+            crown2.position.set(0.9, 5.8, 0.5);
+            crown2.castShadow = true;
+            tree.add(crown2);
+
+            tree.position.set(tx, 0, tz);
+            tree.scale.setScalar(scale);
+            scene.add(tree);
+        });
+    }
+
+    // ==========================================
+    // 4. 3D MALAC ÉS VADÁSZ KARAKTEREK KÉSZÍTÉSE
+    // ==========================================
+    function createPigModel(seed = 0) {
+        const group = new THREE.Group();
+
+        // Enyhén változó rózsaszín árnyalatok, hogy természetes legyen (de játékos és AI között nincs eltérés!)
+        const pinkShades = [0xf7a8b8, 0xf497aa, 0xf9b4c2, 0xeea1b0];
+        const bodyColor = pinkShades[Math.abs(seed) % pinkShades.length];
+        const snoutColor = 0xe87a90;
+
+        const bodyMat = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.65 });
+        const snoutMat = new THREE.MeshStandardMaterial({ color: snoutColor, roughness: 0.55 });
+        const eyeMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.2 });
+        const hoofMat = new THREE.MeshStandardMaterial({ color: 0x4a3531, roughness: 0.8 });
+
+        // Test (lekerekített, dundi malactest)
+        const bodyGeo = new THREE.BoxGeometry(0.95, 0.82, 1.45);
+        const body = new THREE.Mesh(bodyGeo, bodyMat);
+        body.position.y = 0.68;
+        body.castShadow = true;
+        body.receiveShadow = true;
+        group.add(body);
+
+        // Fej csoport (animálható turkáláshoz)
+        const headGroup = new THREE.Group();
+        headGroup.position.set(0, 0.82, 0.78);
+
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.72, 0.68), bodyMat);
+        head.castShadow = true;
+        headGroup.add(head);
+
+        // Ormány / Túró
+        const snout = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.3, 0.22), snoutMat);
+        snout.position.set(0, -0.08, 0.38);
+        snout.castShadow = true;
+        headGroup.add(snout);
+
+        // Orrlyukak
+        const nostrilGeo = new THREE.BoxGeometry(0.07, 0.09, 0.04);
+        const nL = new THREE.Mesh(nostrilGeo, hoofMat);
+        nL.position.set(-0.09, -0.08, 0.49);
+        const nR = new THREE.Mesh(nostrilGeo, hoofMat);
+        nR.position.set(0.09, -0.08, 0.49);
+        headGroup.add(nL, nR);
+
+        // Szemek
+        const eyeGeo = new THREE.BoxGeometry(0.09, 0.11, 0.08);
+        const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+        eyeL.position.set(-0.24, 0.14, 0.33);
+        const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
+        eyeR.position.set(0.24, 0.14, 0.33);
+        headGroup.add(eyeL, eyeR);
+
+        // Konyuló malacfülek
+        const earGeo = new THREE.BoxGeometry(0.22, 0.26, 0.1);
+        const earL = new THREE.Mesh(earGeo, snoutMat);
+        earL.position.set(-0.32, 0.36, 0.05);
+        earL.rotation.set(0.35, 0, 0.25);
+        const earR = new THREE.Mesh(earGeo, snoutMat);
+        earR.position.set(0.32, 0.36, 0.05);
+        earR.rotation.set(0.35, 0, -0.25);
+        headGroup.add(earL, earR);
+
+        group.add(headGroup);
+
+        // 4 Láb
+        const legs = [];
+        const legGeo = new THREE.BoxGeometry(0.22, 0.38, 0.22);
+        const legOffsets = [
+            [-0.28, 0.19, 0.45],
+            [0.28, 0.19, 0.45],
+            [-0.28, 0.19, -0.45],
+            [0.28, 0.19, -0.45]
+        ];
+        legOffsets.forEach(([lx, ly, lz]) => {
+            const leg = new THREE.Mesh(legGeo, bodyMat);
+            leg.position.set(lx, ly, lz);
+            leg.castShadow = true;
+            group.add(leg);
+            legs.push(leg);
+        });
+
+        // Kunkori farok
+        const tail = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.035, 6, 12, Math.PI * 1.5), snoutMat);
+        tail.position.set(0, 0.85, -0.76);
+        tail.rotation.y = Math.PI / 2;
+        group.add(tail);
+
+        return { group, head: headGroup, legs, tail };
+    }
+
+    function createHunterModel() {
+        const group = new THREE.Group();
+        const hatMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.8 });
+        const coatMat = new THREE.MeshStandardMaterial({ color: 0x3b593f, roughness: 0.75 });
+        const skinMat = new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.6 });
+        const gunMat = new THREE.MeshStandardMaterial({ color: 0x27272a, metalness: 0.7, roughness: 0.3 });
+
+        // Test
+        const torso = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.3, 0.55), coatMat);
+        torso.position.y = 1.35;
+        torso.castShadow = true;
+        group.add(torso);
+
+        // Fej
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), skinMat);
+        head.position.y = 2.35;
+        head.castShadow = true;
+        group.add(head);
+
+        // Vadászkalap
+        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 16), hatMat);
+        brim.position.y = 2.66;
+        const top = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.35, 16), hatMat);
+        top.position.y = 2.84;
+        group.add(brim, top);
+
+        // Puska a kezében
+        const gunStock = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.8), hatMat);
+        gunStock.position.set(0.45, 1.5, 0.35);
+        const gunBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.2, 8), gunMat);
+        gunBarrel.rotation.x = Math.PI / 2;
+        gunBarrel.position.set(0.45, 1.55, 0.85);
+        group.add(gunStock, gunBarrel);
+
+        return group;
+    }
+
+    // ==========================================
+    // 5. BŰZ-RÉSZECSKE RENDSZER (STINK PARTICLES)
+    // ==========================================
+    const stinkGeo = new THREE.SphereGeometry(0.16, 8, 8);
+
+    function spawnStinkParticle(x, y, z) {
+        // Nem túl hivalkodó, de figyelmes szemmel jól kivehető zöldes-barnás pára
+        const isGreenish = Math.random() > 0.4;
+        const mat = new THREE.MeshBasicMaterial({
+            color: isGreenish ? 0x84a93c : 0x7c6838,
+            transparent: true,
+            opacity: 0.48,
+            depthWrite: false
+        });
+        const mesh = new THREE.Mesh(stinkGeo, mat);
+        mesh.position.set(
+            x + (Math.random() - 0.5) * 0.7,
+            y + 0.85 + Math.random() * 0.25,
+            z + (Math.random() - 0.5) * 0.7
+        );
+        const scale = 0.65 + Math.random() * 0.55;
+        mesh.scale.setScalar(scale);
+        scene.add(mesh);
+
+        stinkParticles.push({
+            mesh,
+            vx: (Math.random() - 0.5) * 0.35,
+            vy: 0.65 + Math.random() * 0.45,
+            vz: (Math.random() - 0.5) * 0.35,
+            life: 0,
+            maxLife: 1.4 + Math.random() * 0.7
+        });
+    }
+
+    function updateStinkParticles(dt) {
+        for (let i = stinkParticles.length - 1; i >= 0; i--) {
+            const p = stinkParticles[i];
+            p.life += dt;
+            if (p.life >= p.maxLife) {
+                scene.remove(p.mesh);
+                p.mesh.material.dispose();
+                stinkParticles.splice(i, 1);
+                continue;
+            }
+            const progress = p.life / p.maxLife;
+            p.mesh.position.x += p.vx * dt + Math.sin(p.life * 6) * 0.008;
+            p.mesh.position.y += p.vy * dt;
+            p.mesh.position.z += p.vz * dt;
+            p.mesh.scale.setScalar((0.7 + progress * 1.1));
+            p.mesh.material.opacity = 0.46 * (1 - progress);
+        }
+    }
+
+    function spawnBulletTrace(start, end, isHit) {
+        const points = [start.clone(), end.clone()];
+        const geo = new THREE.BufferGeometry().setFromPoints(points);
+        const mat = new THREE.LineBasicMaterial({
+            color: isHit ? 0xef4444 : 0xfef08a,
+            transparent: true,
+            opacity: 0.9
+        });
+        const line = new THREE.Line(geo, mat);
+        scene.add(line);
+        bulletTraces.push({ line, life: 0, maxLife: 0.35 });
+    }
+
+    function updateBulletTraces(dt) {
+        for (let i = bulletTraces.length - 1; i >= 0; i--) {
+            const t = bulletTraces[i];
+            t.life += dt;
+            if (t.life >= t.maxLife) {
+                scene.remove(t.line);
+                t.line.geometry.dispose();
+                t.line.material.dispose();
+                bulletTraces.splice(i, 1);
+            } else {
+                t.line.material.opacity = 0.9 * (1 - t.life / t.maxLife);
+            }
+        }
+    }
+
+    // ==========================================
+    // 6. MULTIPLAYER (PeerJS) ÉS JÁTÉK ÁLLAPOT
+    // ==========================================
+    const gameState = {
+        mode: 'menu', // 'menu', 'lobby', 'playing', 'gameover'
+        isHost: false,
+        isSoloPractice: false,
+        myId: null,
+        myName: 'Játékos',
+        roomCode: '',
+        players: new Map(), // id -> { id, name, role: 'pig'|'hunter', alive: true, x, z, rotY, snuffle: false }
+        hunterId: null,
+        ammo: 3,
+        maxAmmo: 3,
+        roundTimeLeft: 180, // 3 perc
+        stinkCycleTimer: 16, // 16 mp-enként bűz-hullám
+        stinkWaveActive: false,
+        stinkWaveRemaining: 0,
+        lastNetworkSync: 0
+    };
+
+    let peer = null;
+    const connections = new Map(); // Host oldalon: peerId -> DataConnection
+    let hostConnection = null; // Kliens oldalon: DataConnection a Hosthoz
+
+    function generateRoomCode() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let code = '';
+        for (let i = 0; i < 5; i++) {
+            code += chars[Math.floor(Math.random() * chars.length)];
+        }
+        return code;
+    }
+
+    function getPeerIdFromCode(code) {
+        return `malac-bujocska-farm-${code.toUpperCase().trim()}`;
+    }
+
+    // Szoba létrehozása (Host)
+    function createRoom() {
+        const nameInput = document.getElementById('player-name-input').value.trim();
+        gameState.myName = nameInput || `Gazda_${Math.floor(10 + Math.random() * 89)}`;
+        gameState.roomCode = generateRoomCode();
+        gameState.isHost = true;
+        gameState.isSoloPractice = false;
+
+        showToast('Szoba létrehozása...', 'info');
+        const fullPeerId = getPeerIdFromCode(gameState.roomCode);
+
+        if (peer) peer.destroy();
+        peer = new Peer(fullPeerId);
+
+        peer.on('open', (id) => {
+            gameState.myId = id;
+            gameState.players.clear();
+            gameState.players.set(id, {
+                id,
+                name: gameState.myName,
+                role: 'pig',
+                alive: true,
+                x: 0, z: 0, rotY: 0, snuffle: false
+            });
+            openLobbyUI();
+            showToast(`Szoba kész! Kód: ${gameState.roomCode}`, 'success');
+        });
+
+        peer.on('connection', (conn) => {
+            conn.on('open', () => {
+                connections.set(conn.peer, conn);
+            });
+
+            conn.on('data', (data) => {
+                handleHostReceiveData(conn.peer, data);
+            });
+
+            conn.on('close', () => {
+                connections.delete(conn.peer);
+                const leftPlayer = gameState.players.get(conn.peer);
+                if (leftPlayer) {
+                    showToast(`${leftPlayer.name} kilépett a szobából.`, 'warn');
+                    gameState.players.delete(conn.peer);
+                    removePigEntity(conn.peer);
+                    broadcastLobbyState();
+                    updateLobbyUI();
+                    checkWinConditions();
+                }
+            });
+        });
+
+        peer.on('error', (err) => {
+            console.error('PeerJS hiba:', err);
+            showToast('Hálózati hiba történt. Próbáld újra!', 'danger');
+        });
+    }
+
+    // Csatlakozás meglévő szobához (Kliens)
+    function joinRoom() {
+        const codeInput = document.getElementById('join-code-input').value.trim().toUpperCase();
+        if (codeInput.length < 4) {
+            showToast('Add meg az érvényes szobakódot!', 'warn');
+            return;
+        }
+        const nameInput = document.getElementById('player-name-input').value.trim();
+        gameState.myName = nameInput || `Malacka_${Math.floor(10 + Math.random() * 89)}`;
+        gameState.roomCode = codeInput;
+        gameState.isHost = false;
+        gameState.isSoloPractice = false;
+
+        showToast(`Csatlakozás: ${codeInput}...`, 'info');
+        if (peer) peer.destroy();
+        peer = new Peer();
+
+        peer.on('open', (id) => {
+            gameState.myId = id;
+            const hostPeerId = getPeerIdFromCode(codeInput);
+            hostConnection = peer.connect(hostPeerId, { reliable: true });
+
+            hostConnection.on('open', () => {
+                hostConnection.send({
+                    type: 'join',
+                    name: gameState.myName
+                });
+                openLobbyUI();
+                showToast('Sikeresen csatlakoztál a farmhoz!', 'success');
+            });
+
+            hostConnection.on('data', (data) => {
+                handleClientReceiveData(data);
+            });
+
+            hostConnection.on('close', () => {
+                showToast('A szobagazda bontotta a kapcsolatot.', 'danger');
+                leaveRoomToMenu();
+            });
+        });
+
+        peer.on('error', (err) => {
+            console.error('Csatlakozási hiba:', err);
+            showToast('Nem található ilyen szobakód!', 'danger');
+        });
+    }
+
+    // Szóló gyakorló mód (ha egyedül próbálja ki a felhasználó)
+    function startSoloPractice() {
+        const nameInput = document.getElementById('player-name-input').value.trim();
+        gameState.myName = nameInput || 'Gyakorló Vadász';
+        gameState.isHost = true;
+        gameState.isSoloPractice = true;
+        gameState.myId = 'local-player';
+        gameState.roomCode = 'GYAKORLÓ';
+
+        gameState.players.clear();
+        // A játékos a vadász, és 3 "gyanús" AI játékos malac vegyül el a 26 normál AI malac között
+        gameState.players.set(gameState.myId, {
+            id: gameState.myId,
+            name: gameState.myName,
+            role: 'hunter',
+            alive: true,
+            x: 0, z: 21, rotY: Math.PI
+        });
+
+        for (let i = 1; i <= 3; i++) {
+            const botId = `suspect-bot-${i}`;
+            gameState.players.set(botId, {
+                id: botId,
+                name: `Gyanús Malac #${i}`,
+                role: 'pig',
+                alive: true,
+                isPracticeBot: true,
+                x: (Math.random() - 0.5) * 20,
+                z: (Math.random() - 0.5) * 20,
+                rotY: Math.random() * Math.PI * 2,
+                snuffle: false
+            });
+        }
+
+        beginMatchAsHost('local-player');
+        showToast('Gyakorló mód: Keresd a bűzfelhőt eregető 3 gyanús malacot!', 'info');
+    }
+
+    function openLobbyUI() {
+        gameState.mode = 'lobby';
+        document.getElementById('setup-view').classList.add('hidden');
+        document.getElementById('lobby-view').classList.remove('hidden');
+        document.getElementById('gameover-overlay').classList.add('hidden');
+        document.getElementById('game-hud').classList.add('hidden');
+        document.getElementById('menu-overlay').classList.remove('hidden');
+
+        document.getElementById('display-room-code').textContent = gameState.roomCode;
+        if (gameState.isHost) {
+            document.getElementById('host-controls').classList.remove('hidden');
+            document.getElementById('client-wait-msg').classList.add('hidden');
+        } else {
+            document.getElementById('host-controls').classList.add('hidden');
+            document.getElementById('client-wait-msg').classList.remove('hidden');
+        }
+        updateLobbyUI();
+    }
+
+    function updateLobbyUI() {
+        const listEl = document.getElementById('lobby-player-list');
+        const selectEl = document.getElementById('hunter-select');
+        const prevSelected = selectEl.value;
+
+        listEl.innerHTML = '';
+        selectEl.innerHTML = '<option value="random">🎲 Véletlenszerű</option>';
+
+        let count = 0;
+        gameState.players.forEach((p) => {
+            count++;
+            const row = document.createElement('div');
+            row.className = 'flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-stone-800/80 border border-stone-700/60';
+            row.innerHTML = `
+                <div class="flex items-center gap-2.5">
+                    <span class="text-lg">🐷</span>
+                    <span class="font-semibold text-sm text-white">${escapeHtml(p.name)}</span>
+                    ${p.id === gameState.myId ? '<span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">TE</span>' : ''}
+                </div>
+                <span class="text-xs text-stone-400">${p.id === gameState.myId && gameState.isHost ? '👑 Szobagazda' : 'Kész'}</span>
+            `;
+            listEl.appendChild(row);
+
+            const opt = document.createElement('option');
+            opt.value = p.id;
+            opt.textContent = `🤠 ${p.name}`;
+            selectEl.appendChild(opt);
+        });
+
+        if ([...gameState.players.keys()].includes(prevSelected)) {
+            selectEl.value = prevSelected;
+        }
+
+        document.getElementById('player-count').textContent = count;
+        // Szabály: töltények száma = játékosok száma + 2
+        document.getElementById('ammo-preview').textContent = `Vadász lőszer: ${count + 2} db`;
+    }
+
+    function escapeHtml(str) {
+        return str.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    // Host üzenetkezelés
+    function handleHostReceiveData(senderId, data) {
+        if (data.type === 'join') {
+            gameState.players.set(senderId, {
+                id: senderId,
+                name: (data.name || 'Malac').slice(0, 16),
+                role: 'pig',
+                alive: true,
+                x: (Math.random() - 0.5) * 18,
+                z: (Math.random() - 0.5) * 18,
+                rotY: 0,
+                snuffle: false
+            });
+            broadcastLobbyState();
+            updateLobbyUI();
+        } else if (data.type === 'player_move' && gameState.mode === 'playing') {
+            const p = gameState.players.get(senderId);
+            if (p && p.alive) {
+                p.x = data.x;
+                p.z = data.z;
+                p.rotY = data.rotY;
+                p.snuffle = !!data.snuffle;
+                if (data.oink) {
+                    broadcastToAll({ type: 'pig_oink', id: senderId, x: p.x, z: p.z });
+                    sound.playOink(1.0);
+                }
+            }
+        } else if (data.type === 'hunter_shoot' && gameState.mode === 'playing') {
+            if (senderId === gameState.hunterId) {
+                processHunterShot(data.origin, data.dir);
+            }
+        }
+    }
+
+    function broadcastToAll(payload) {
+        connections.forEach(conn => {
+            if (conn.open) conn.send(payload);
+        });
+    }
+
+    function broadcastLobbyState() {
+        const playersArr = Array.from(gameState.players.values());
+        broadcastToAll({
+            type: 'lobby_update',
+            players: playersArr
+        });
+    }
+
+    // Kliens üzenetkezelés
+    function handleClientReceiveData(data) {
+        if (data.type === 'lobby_update') {
+            gameState.players.clear();
+            data.players.forEach(p => gameState.players.set(p.id, p));
+            if (gameState.mode !== 'lobby') openLobbyUI();
+            else updateLobbyUI();
+        } else if (data.type === 'game_start') {
+            gameState.players.clear();
+            data.players.forEach(p => gameState.players.set(p.id, p));
+            gameState.hunterId = data.hunterId;
+            gameState.ammo = data.ammo;
+            gameState.maxAmmo = data.ammo;
+            gameState.roundTimeLeft = data.roundTimeLeft;
+            gameState.stinkCycleTimer = 16;
+            gameState.stinkWaveActive = false;
+
+            setupMatchScene(data.aiSeeds);
+            enterPlayingUI();
+        } else if (data.type === 'world_sync' && gameState.mode === 'playing') {
+            gameState.roundTimeLeft = data.roundTimeLeft;
+            gameState.stinkCycleTimer = data.stinkCycleTimer;
+            if (data.stinkWaveActive && !gameState.stinkWaveActive) {
+                sound.playStinkAlert();
+            }
+            gameState.stinkWaveActive = data.stinkWaveActive;
+            gameState.ammo = data.ammo;
+
+            data.players.forEach(sp => {
+                if (sp.id === gameState.myId) {
+                    const me = gameState.players.get(gameState.myId);
+                    if (me) me.alive = sp.alive;
+                    return;
+                }
+                const localP = gameState.players.get(sp.id);
+                if (localP) {
+                    Object.assign(localP, sp);
+                }
+            });
+
+            // AI malacok szinkronizálása
+            if (data.aiPigs) {
+                data.aiPigs.forEach(ap => {
+                    const ent = pigMeshes.get(ap.id);
+                    if (ent) {
+                        ent.targetNetPos = new THREE.Vector3(ap.x, 0, ap.z);
+                        ent.targetNetRot = ap.rotY;
+                        ent.snuffleAnim = ap.snuffle ? 1 : 0;
+                    }
+                });
+            }
+            updateHUD();
+        } else if (data.type === 'shot_result') {
+            sound.playGunshot();
+            spawnBulletTrace(
+                new THREE.Vector3(data.start.x, data.start.y, data.start.z),
+                new THREE.Vector3(data.end.x, data.end.y, data.end.z),
+                data.hitPlayer
+            );
+            if (data.hitPlayer) {
+                sound.playHitSuccess();
+                const victim = gameState.players.get(data.victimId);
+                if (victim) {
+                    victim.alive = false;
+                    removePigEntity(data.victimId);
+                    showToast(`💥 Találat! ${victim.name} lebukott!`, 'danger');
+                }
+            } else {
+                sound.playMiss();
+                if (data.hitAiId) {
+                    showToast('😅 Ez csak egy ártatlan AI malac volt!', 'warn');
+                }
+            }
+            gameState.ammo = data.ammoLeft;
+            updateHUD();
+        } else if (data.type === 'pig_oink') {
+            sound.playOink(1.0);
+        } else if (data.type === 'game_over') {
+            showGameOverScreen(data.winner, data.reason, data.players);
+        } else if (data.type === 'return_lobby') {
+            openLobbyUI();
+        }
+    }
+
+    // ==========================================
+    // 7. MÉCCS INDÍTÁSA ÉS 3D ENTITÁSOK KEZELÉSE
+    // ==========================================
+    function beginMatchAsHost(forcedHunterId = null) {
+        const playerIds = Array.from(gameState.players.keys());
+        if (playerIds.length < 2 && !gameState.isSoloPractice) {
+            showToast('Legalább 2 játékos kell a multiplayerhez, vagy válaszd a Gyakorló módot!', 'warn');
+            return;
+        }
+
+        const selectVal = forcedHunterId || document.getElementById('hunter-select').value;
+        let chosenHunter = selectVal;
+        if (selectVal === 'random' || !gameState.players.has(selectVal)) {
+            chosenHunter = playerIds[Math.floor(Math.random() * playerIds.length)];
+        }
+
+        gameState.hunterId = chosenHunter;
+        // Töltények száma = összes játékos száma + 2
+        const totalPlayers = playerIds.length;
+        gameState.ammo = totalPlayers + 2;
+        gameState.maxAmmo = gameState.ammo;
+        gameState.roundTimeLeft = 180;
+        gameState.stinkCycleTimer = 16;
+        gameState.stinkWaveActive = false;
+
+        // Játékos pozíciók és szerepek kiosztása
+        playerIds.forEach((id, idx) => {
+            const p = gameState.players.get(id);
+            p.alive = true;
+            if (id === chosenHunter) {
+                p.role = 'hunter';
+                p.x = 0;
+                p.z = PEN_HALF + 3.2;
+                p.rotY = Math.PI;
+            } else {
+                p.role = 'pig';
+                const angle = (idx / playerIds.length) * Math.PI * 2;
+                p.x = Math.cos(angle) * (4 + Math.random() * 7);
+                p.z = Math.sin(angle) * (4 + Math.random() * 7);
+                p.rotY = Math.random() * Math.PI * 2;
+                p.snuffle = false;
+            }
+        });
+
+        const aiSeeds = [];
+        for (let i = 0; i < AI_PIG_COUNT; i++) {
+            aiSeeds.push({
+                id: `ai-pig-${i}`,
+                seed: i * 17 + 5,
+                x: (Math.random() * 2 - 1) * (PEN_HALF - 2.2),
+                z: (Math.random() * 2 - 1) * (PEN_HALF - 2.2),
+                rotY: Math.random() * Math.PI * 2
+            });
+        }
+
+        setupMatchScene(aiSeeds);
+        enterPlayingUI();
+
+        if (!gameState.isSoloPractice) {
+            broadcastToAll({
+                type: 'game_start',
+                hunterId: chosenHunter,
+                ammo: gameState.ammo,
+                roundTimeLeft: gameState.roundTimeLeft,
+                players: Array.from(gameState.players.values()),
+                aiSeeds
+            });
+        }
+    }
+
+    function clearAllEntities() {
+        pigMeshes.forEach((ent) => {
+            scene.remove(ent.group);
+        });
+        pigMeshes.clear();
+
+        if (hunterMesh) {
+            scene.remove(hunterMesh);
+            hunterMesh = null;
+        }
+    }
+
+    function removePigEntity(id) {
+        const ent = pigMeshes.get(id);
+        if (ent) {
+            // Kis füstfelhő eltűnéskor
+            for (let i = 0; i < 10; i++) {
+                spawnStinkParticle(ent.group.position.x, 0.5, ent.group.position.z);
+            }
+            scene.remove(ent.group);
+            pigMeshes.delete(id);
+        }
+    }
+
+    function setupMatchScene(aiSeeds) {
+        clearAllEntities();
+
+        // 1. Játékos entitások létrehozása
+        gameState.players.forEach((p) => {
+            if (p.role === 'hunter') {
+                hunterMesh = createHunterModel();
+                hunterMesh.position.set(p.x, 0, p.z);
+                hunterMesh.rotation.y = p.rotY;
+                scene.add(hunterMesh);
+            } else if (p.alive) {
+                const model = createPigModel(p.id.charCodeAt(0) + p.name.length);
+                model.group.position.set(p.x, 0, p.z);
+                model.group.rotation.y = p.rotY;
+                scene.add(model.group);
+
+                pigMeshes.set(p.id, {
+                    ...model,
+                    id: p.id,
+                    isPlayer: true,
+                    isPracticeBot: !!p.isPracticeBot,
+                    alive: true,
+                    idleTime: 0,
+                    lastPos: new THREE.Vector3(p.x, 0, p.z),
+                    stinkEmitAcc: 0,
+                    walkPhase: Math.random() * 6,
+                    snuffleAnim: 0,
+                    // Practice bot AI mezők
+                    targetPos: new THREE.Vector3(p.x, 0, p.z),
+                    aiState: 'walk',
+                    aiTimer: 1 + Math.random() * 3
+                });
+            }
+        });
+
+        // 2. AI disznók létrehozása (26 db)
+        aiSeeds.forEach((ai) => {
+            const model = createPigModel(ai.seed);
+            model.group.position.set(ai.x, 0, ai.z);
+            model.group.rotation.y = ai.rotY;
+            scene.add(model.group);
+
+            pigMeshes.set(ai.id, {
+                ...model,
+                id: ai.id,
+                isPlayer: false,
+                alive: true,
+                targetPos: new THREE.Vector3(ai.x, 0, ai.z),
+                targetNetPos: new THREE.Vector3(ai.x, 0, ai.z),
+                targetNetRot: ai.rotY,
+                aiState: Math.random() > 0.4 ? 'walk' : 'idle',
+                aiTimer: 1 + Math.random() * 4,
+                walkPhase: Math.random() * 6,
+                snuffleAnim: 0
+            });
+        });
+    }
+
+    function enterPlayingUI() {
+        gameState.mode = 'playing';
+        sound.init();
+        sound.startAmbience();
+
+        document.getElementById('menu-overlay').classList.add('hidden');
+        document.getElementById('gameover-overlay').classList.add('hidden');
+        document.getElementById('game-hud').classList.remove('hidden');
+
+        const me = gameState.players.get(gameState.myId);
+        const amHunter = me && me.role === 'hunter';
+
+        if (amHunter) {
+            document.getElementById('hud-role-icon').textContent = '🤠';
+            document.getElementById('hud-role-name').textContent = 'A Vadász';
+            document.getElementById('hud-role-name').className = 'text-lg font-display font-bold text-amber-400 leading-tight';
+            document.getElementById('hud-role-sub').textContent = 'Keresd a bűzfelhőt és lőj!';
+            document.getElementById('hunter-crosshair').classList.remove('hidden');
+            document.getElementById('pig-action-buttons').classList.add('hidden');
+            document.getElementById('controls-hint-pig').classList.add('hidden');
+            document.getElementById('controls-hint-hunter').classList.remove('hidden');
+
+            // Vadász kamera pozíció
+            hunterCamAngle = Math.PI;
+            hunterCamPitch = 0.38;
+            hunterPos.set(0, 0, PEN_HALF + 3.2);
+        } else {
+            document.getElementById('hud-role-icon').textContent = '🐷';
+            document.getElementById('hud-role-name').textContent = 'Rejtőzködő Disznó';
+            document.getElementById('hud-role-name').className = 'text-lg font-display font-bold text-pink-300 leading-tight';
+            document.getElementById('hud-role-sub').textContent = 'Vegyülj el a nyájban!';
+            document.getElementById('hunter-crosshair').classList.add('hidden');
+            document.getElementById('pig-action-buttons').classList.remove('hidden');
+            document.getElementById('controls-hint-pig').classList.remove('hidden');
+            document.getElementById('controls-hint-hunter').classList.add('hidden');
+
+            pigCamYaw = 0;
+            pigCamPitch = 0.45;
+        }
+
+        updateHUD();
+    }
+
+    function updateHUD() {
+        // Kör idő
+        const mins = Math.floor(Math.max(0, gameState.roundTimeLeft) / 60);
+        const secs = Math.floor(Math.max(0, gameState.roundTimeLeft) % 60);
+        document.getElementById('hud-round-timer').textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+        // Bűz időzítő
+        const stinkEl = document.getElementById('hud-stink-timer');
+        const bannerEl = document.getElementById('stink-active-banner');
+        if (gameState.stinkWaveActive) {
+            stinkEl.textContent = 'MOST!';
+            stinkEl.className = 'text-lg font-mono font-bold text-lime-300 animate-pulse';
+            bannerEl.classList.remove('hidden');
+        } else {
+            stinkEl.textContent = `${Math.ceil(gameState.stinkCycleTimer)} mp`;
+            stinkEl.className = 'text-lg font-mono font-bold text-lime-400';
+            bannerEl.classList.add('hidden');
+        }
+
+        // Töltények
+        const ammoContainer = document.getElementById('hud-ammo-icons');
+        ammoContainer.innerHTML = '';
+        for (let i = 0; i < gameState.maxAmmo; i++) {
+            const span = document.createElement('span');
+            if (i < gameState.ammo) {
+                span.textContent = '🔸';
+                span.className = 'drop-shadow';
+            } else {
+                span.textContent = '▫️';
+                span.className = 'opacity-30';
+            }
+            ammoContainer.appendChild(span);
+        }
+
+        // Élő disznók száma
+        let totalPigs = 0;
+        let alivePigs = 0;
+        gameState.players.forEach(p => {
+            if (p.role === 'pig') {
+                totalPigs++;
+                if (p.alive) alivePigs++;
+            }
+        });
+        document.getElementById('hud-alive-pigs').textContent = `${alivePigs} / ${totalPigs}`;
+    }
+
+    // ==========================================
+    // 8. IRÁNYÍTÁS, LÖVÉS ÉS FIZIKA
+    // ==========================================
+    const keys = {};
+    let pigCamYaw = 0;
+    let pigCamPitch = 0.45;
+    let isDraggingCam = false;
+    let lastMouseX = 0, lastMouseY = 0;
+    let pigSnuffleTimer = 0;
+
+    // Vadász mozgás & kamera
+    const hunterPos = new THREE.Vector3(0, 0, PEN_HALF + 3.2);
+    let hunterCamAngle = Math.PI;
+    let hunterCamPitch = 0.35;
+
+    // Mobil joystick vektor
+    const joystickVec = { x: 0, y: 0 };
+
+    window.addEventListener('keydown', (e) => {
+        keys[e.code] = true;
+        if (gameState.mode !== 'playing') return;
+
+        const me = gameState.players.get(gameState.myId);
+        if (me && me.role === 'pig' && me.alive) {
+            if (e.code === 'KeyR') triggerPigOink();
+            if (e.code === 'Space') {
+                e.preventDefault();
+                triggerPigSnuffle();
+            }
+        }
+    });
+
+    window.addEventListener('keyup', (e) => {
+        keys[e.code] = false;
+    });
+
+    // Egér kamera forgatás és Vadász lövés
+    const canvasEl = document.getElementById('game-canvas');
+    let pointerDownPos = { x: 0, y: 0 };
+
+    canvasEl.addEventListener('pointerdown', (e) => {
+        if (gameState.mode !== 'playing') return;
+        isDraggingCam = true;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        pointerDownPos = { x: e.clientX, y: e.clientY };
+    });
+
+    window.addEventListener('pointermove', (e) => {
+        if (!isDraggingCam || gameState.mode !== 'playing') return;
+        const dx = e.clientX - lastMouseX;
+        const dy = e.clientY - lastMouseY;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+
+        const me = gameState.players.get(gameState.myId);
+        if (!me) return;
+
+        if (me.role === 'hunter') {
+            hunterCamAngle -= dx * 0.0045;
+            hunterCamPitch = Math.max(-0.1, Math.min(1.15, hunterCamPitch + dy * 0.004));
+        } else {
+            pigCamYaw -= dx * 0.005;
+            pigCamPitch = Math.max(0.18, Math.min(1.1, pigCamPitch + dy * 0.004));
+        }
+    });
+
+    window.addEventListener('pointerup', (e) => {
+        if (!isDraggingCam) return;
+        isDraggingCam = false;
+
+        if (gameState.mode !== 'playing') return;
+        const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+        // Ha rövid kattintás volt (nem kamera húzás) és Vadász vagyok -> LÖVÉS!
+        const me = gameState.players.get(gameState.myId);
+        if (me && me.role === 'hunter' && dist < 8) {
+            attemptHunterShoot(e.clientX, e.clientY);
+        }
+    });
+
+    function triggerPigOink() {
+        const me = gameState.players.get(gameState.myId);
+        if (!me || me.role !== 'pig' || !me.alive) return;
+        sound.playOink(1.0);
+        if (!gameState.isHost && hostConnection && hostConnection.open) {
+            hostConnection.send({
+                type: 'player_move',
+                x: me.x, z: me.z, rotY: me.rotY,
+                snuffle: pigSnuffleTimer > 0,
+                oink: true
+            });
+        } else if (gameState.isHost) {
+            broadcastToAll({ type: 'pig_oink', id: gameState.myId, x: me.x, z: me.z });
+        }
+    }
+
+    function triggerPigSnuffle() {
+        const me = gameState.players.get(gameState.myId);
+        if (!me || me.role !== 'pig' || !me.alive) return;
+        pigSnuffleTimer = 1.4;
+    }
+
+    // Vadász lövés indítása
+    function attemptHunterShoot(clientX, clientY) {
+        if (gameState.ammo <= 0) {
+            showToast('Nincs több töltényed!', 'danger');
+            return;
+        }
+
+        // Képernyő koordinátából sugár (raycast)
+        mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+        mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(mouseNDC, camera);
+
+        const origin = raycaster.ray.origin.clone();
+        const dir = raycaster.ray.direction.clone();
+
+        if (gameState.isHost) {
+            processHunterShot(
+                { x: origin.x, y: origin.y, z: origin.z },
+                { x: dir.x, y: dir.y, z: dir.z }
+            );
+        } else if (hostConnection && hostConnection.open) {
+            hostConnection.send({
+                type: 'hunter_shoot',
+                origin: { x: origin.x, y: origin.y, z: origin.z },
+                dir: { x: dir.x, y: dir.y, z: dir.z }
+            });
+        }
+    }
+
+    // Host kiértékeli a lövést
+    function processHunterShot(originObj, dirObj) {
+        if (gameState.ammo <= 0 || gameState.mode !== 'playing') return;
+        gameState.ammo--;
+        sound.playGunshot();
+
+        const origin = new THREE.Vector3(originObj.x, originObj.y, originObj.z);
+        const dir = new THREE.Vector3(dirObj.x, dirObj.y, dirObj.z).normalize();
+        const shootRay = new THREE.Raycaster(origin, dir, 0.5, 90);
+
+        // Összes élő malac mesh összegyűjtése
+        const candidateMeshes = [];
+        pigMeshes.forEach((ent, id) => {
+            if (ent.alive) {
+                ent.group.traverse(child => {
+                    if (child.isMesh) {
+                        child.userData.pigId = id;
+                        candidateMeshes.push(child);
+                    }
+                });
+            }
+        });
+
+        const hits = shootRay.intersectObjects(candidateMeshes, false);
+        let hitPoint = origin.clone().add(dir.clone().multiplyScalar(38));
+        let hitPlayer = false;
+        let victimId = null;
+        let hitAiId = null;
+
+        if (hits.length > 0) {
+            hitPoint = hits[0].point;
+            const hitPigId = hits[0].object.userData.pigId;
+            const playerObj = gameState.players.get(hitPigId);
+
+            if (playerObj && playerObj.role === 'pig' && playerObj.alive) {
+                hitPlayer = true;
+                victimId = hitPigId;
+                playerObj.alive = false;
+                removePigEntity(hitPigId);
+                sound.playHitSuccess();
+                showToast(`🎯 Találat! ${playerObj.name} elkapva!`, 'success');
+            } else {
+                hitAiId = hitPigId;
+                sound.playMiss();
+                showToast('🐷 Ajjaj, ez csak egy közönséges AI malac volt!', 'warn');
+            }
+        } else {
+            sound.playMiss();
+        }
+
+        const startTrace = hunterMesh
+            ? new THREE.Vector3(hunterMesh.position.x, 1.8, hunterMesh.position.z)
+            : origin.clone().add(new THREE.Vector3(0, -0.3, 0));
+
+        spawnBulletTrace(startTrace, hitPoint, hitPlayer);
+
+        if (!gameState.isSoloPractice) {
+            broadcastToAll({
+                type: 'shot_result',
+                start: { x: startTrace.x, y: startTrace.y, z: startTrace.z },
+                end: { x: hitPoint.x, y: hitPoint.y, z: hitPoint.z },
+                hitPlayer,
+                victimId,
+                hitAiId,
+                ammoLeft: gameState.ammo
+            });
+        }
+
+        updateHUD();
+        checkWinConditions();
+    }
+
+    // Győzelmi feltételek ellenőrzése (Host)
+    function checkWinConditions() {
+        if (!gameState.isHost || gameState.mode !== 'playing') return;
+
+        let alivePigs = 0;
+        gameState.players.forEach(p => {
+            if (p.role === 'pig' && p.alive) alivePigs++;
+        });
+
+        if (alivePigs === 0) {
+            endMatch('hunter', 'A vadász megtalálta és kilőtte az összes rejtőzködő játékos disznót!');
+        } else if (gameState.ammo <= 0) {
+            endMatch('pigs', 'A vadásznak elfogyott az összes tölténye, de még maradtak életben játékos malacok!');
+        } else if (gameState.roundTimeLeft <= 0) {
+            endMatch('pigs', 'Lejárt a 3 perces játékidő! A disznók sikeresen elrejtőztek!');
+        }
+    }
+
+    function endMatch(winner, reason) {
+        gameState.mode = 'gameover';
+        const playersArr = Array.from(gameState.players.values());
+
+        if (!gameState.isSoloPractice) {
+            broadcastToAll({
+                type: 'game_over',
+                winner,
+                reason,
+                players: playersArr
+            });
+        }
+        showGameOverScreen(winner, reason, playersArr);
+    }
+
+    function showGameOverScreen(winner, reason, playersArr) {
+        gameState.mode = 'gameover';
+        document.getElementById('hunter-crosshair').classList.add('hidden');
+        document.getElementById('game-hud').classList.add('hidden');
+        document.getElementById('gameover-overlay').classList.remove('hidden');
+
+        const titleEl = document.getElementById('gameover-title');
+        const emojiEl = document.getElementById('gameover-emoji');
+        if (winner === 'hunter') {
+            emojiEl.textContent = '🤠🏆';
+            titleEl.textContent = 'A Vadász Nyert!';
+            titleEl.className = 'text-3xl font-display font-bold text-amber-400 mb-2';
+        } else {
+            emojiEl.textContent = '🐷🎉';
+            titleEl.textContent = 'A Disznók Nyertek!';
+            titleEl.className = 'text-3xl font-display font-bold text-pink-400 mb-2';
+        }
+        document.getElementById('gameover-reason').textContent = reason;
+
+        const sumEl = document.getElementById('gameover-summary');
+        sumEl.innerHTML = '<div class="font-bold text-stone-400 uppercase text-[10px] mb-1">Szerepek felfedése:</div>';
+        playersArr.forEach(p => {
+            const row = document.createElement('div');
+            row.className = 'flex items-center justify-between py-1 border-b border-stone-800/80 last:border-0';
+            const roleBadge = p.role === 'hunter'
+                ? '<span class="text-amber-400 font-bold">🤠 Vadász</span>'
+                : `<span class="text-pink-300 font-bold">🐷 Disznó</span> ${p.alive ? '<span class="text-emerald-400">(Túlélte)</span>' : '<span class="text-red-400">(Elkapva)</span>'}`;
+            row.innerHTML = `<span class="text-white font-medium">${escapeHtml(p.name)}</span><div>${roleBadge}</div>`;
+            sumEl.appendChild(row);
+        });
+    }
+
+    // ==========================================
+    // 9. FŐ ANIMÁCIÓS ÉS SZIMULÁCIÓS CIKLUS
+    // ==========================================
+    function resolvePenCollision(x, z) {
+        const margin = PEN_HALF - 0.85;
+        let nx = Math.max(-margin, Math.min(margin, x));
+        let nz = Math.max(-margin, Math.min(margin, z));
+
+        for (const obs of penObstacles) {
+            const dx = nx - obs.x;
+            const dz = nz - obs.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist < obs.r && dist > 0.001) {
+                nx = obs.x + (dx / dist) * obs.r;
+                nz = obs.z + (dz / dist) * obs.r;
+            }
+        }
+        return { x: nx, z: nz };
+    }
+
+    function animatePigVisuals(ent, isMoving, dt) {
+        if (isMoving) {
+            ent.walkPhase += dt * 11;
+            const swing = Math.sin(ent.walkPhase) * 0.45;
+            ent.legs[0].rotation.x = swing;
+            ent.legs[1].rotation.x = -swing;
+            ent.legs[2].rotation.x = -swing;
+            ent.legs[3].rotation.x = swing;
+            ent.group.position.y = Math.abs(Math.sin(ent.walkPhase)) * 0.06;
+        } else {
+            ent.legs.forEach(l => l.rotation.x *= 0.85);
+            ent.group.position.y *= 0.85;
+        }
+
+        // Turkálás animáció (fej lehajtása)
+        if (ent.snuffleAnim > 0) {
+            ent.head.rotation.x = 0.45 + Math.sin(clock.elapsedTime * 18) * 0.12;
+        } else {
+            ent.head.rotation.x *= 0.85;
+        }
+        ent.tail.rotation.z = Math.sin(clock.elapsedTime * 5 + ent.walkPhase) * 0.25;
+    }
+
+    function updateSimulation(dt) {
+        if (gameState.mode === 'menu' || gameState.mode === 'lobby') {
+            // Menü háttérben lassú panoráma kamera a farm felett
+            const t = clock.elapsedTime * 0.14;
+            camera.position.set(Math.sin(t) * 24, 13, Math.cos(t) * 24);
+            camera.lookAt(0, 1, 0);
+            return;
+        }
+
+        if (gameState.mode !== 'playing') return;
+
+        // 1. Host időzítők és Bűz-hullám logika
+        if (gameState.isHost) {
+            gameState.roundTimeLeft -= dt;
+            if (gameState.roundTimeLeft <= 0) {
+                gameState.roundTimeLeft = 0;
+                checkWinConditions();
+            }
+
+            if (gameState.stinkWaveActive) {
+                gameState.stinkWaveRemaining -= dt;
+                if (gameState.stinkWaveRemaining <= 0) {
+                    gameState.stinkWaveActive = false;
+                    gameState.stinkCycleTimer = 16; // Következő bűz-hullám 16 mp múlva
+                }
+            } else {
+                gameState.stinkCycleTimer -= dt;
+                if (gameState.stinkCycleTimer <= 0) {
+                    gameState.stinkWaveActive = true;
+                    gameState.stinkWaveRemaining = 4.2; // 4.2 mp-ig párolognak a játékos malacok
+                    sound.playStinkAlert();
+                }
+            }
+        }
+
+        const me = gameState.players.get(gameState.myId);
+
+        // 2. Saját játékos mozgása
+        if (me && me.role === 'pig' && me.alive) {
+            const myEnt = pigMeshes.get(gameState.myId);
+            let moveForward = (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) - joystickVec.y;
+            let moveRight = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) + joystickVec.x;
+
+            if (pigSnuffleTimer > 0) pigSnuffleTimer -= dt;
+
+            const inputLen = Math.hypot(moveForward, moveRight);
+            let isMoving = false;
+
+            if (inputLen > 0.05) {
+                isMoving = true;
+                const normF = moveForward / Math.max(1, inputLen);
+                const normR = moveRight / Math.max(1, inputLen);
+
+                const sinY = Math.sin(pigCamYaw);
+                const cosY = Math.cos(pigCamYaw);
+
+                const vx = (-sinY * normF + cosY * normR) * 4.2;
+                const vz = (-cosY * normF - sinY * normR) * 4.2;
+
+                const resolved = resolvePenCollision(me.x + vx * dt, me.z + vz * dt);
+                me.x = resolved.x;
+                me.z = resolved.z;
+
+                const targetRot = Math.atan2(vx, vz);
+                let diff = targetRot - me.rotY;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                me.rotY += diff * Math.min(1, dt * 12);
+            }
+
+            if (myEnt) {
+                myEnt.group.position.x = me.x;
+                myEnt.group.position.z = me.z;
+                myEnt.group.rotation.y = me.rotY;
+                myEnt.snuffleAnim = pigSnuffleTimer > 0 ? 1 : 0;
+                animatePigVisuals(myEnt, isMoving, dt);
+
+                // Kamera követi a malacot
+                const camDist = 6.2;
+                const cx = me.x + Math.sin(pigCamYaw) * Math.cos(pigCamPitch) * camDist;
+                const cy = 1.4 + Math.sin(pigCamPitch) * camDist;
+                const cz = me.z + Math.cos(pigCamYaw) * Math.cos(pigCamPitch) * camDist;
+                camera.position.lerp(new THREE.Vector3(cx, cy, cz), Math.min(1, dt * 14));
+                camera.lookAt(me.x, 0.9, me.z);
+            }
+        } else if (me && me.role === 'hunter') {
+            // Vadász mozgás a karám körül / magasított nézőpontból
+            const forward = (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) - joystickVec.y;
+            const right = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) + joystickVec.x;
+
+            const speed = 9.5;
+            const fwdVec = new THREE.Vector3(Math.sin(hunterCamAngle), 0, Math.cos(hunterCamAngle));
+            const rightVec = new THREE.Vector3(-Math.cos(hunterCamAngle), 0, Math.sin(hunterCamAngle));
+
+            hunterPos.addScaledVector(fwdVec, forward * speed * dt);
+            hunterPos.addScaledVector(rightVec, right * speed * dt);
+
+            // Karám szélén és a karám feletti sávban maradhat
+            const maxRange = PEN_HALF + 5.5;
+            hunterPos.x = Math.max(-maxRange, Math.min(maxRange, hunterPos.x));
+            hunterPos.z = Math.max(-maxRange, Math.min(maxRange, hunterPos.z));
+
+            me.x = hunterPos.x;
+            me.z = hunterPos.z;
+            me.rotY = hunterCamAngle;
+
+            if (hunterMesh) {
+                hunterMesh.position.set(hunterPos.x, 0, hunterPos.z);
+                hunterMesh.rotation.y = hunterCamAngle;
+            }
+
+            // Vadász belső/váll feletti nézet
+            const eyePos = new THREE.Vector3(hunterPos.x, 3.3, hunterPos.z);
+            camera.position.copy(eyePos);
+            const lookTarget = new THREE.Vector3(
+                eyePos.x + Math.sin(hunterCamAngle) * Math.cos(hunterCamPitch) * 10,
+                eyePos.y - Math.sin(hunterCamPitch) * 10,
+                eyePos.z + Math.cos(hunterCamAngle) * Math.cos(hunterCamPitch) * 10
+            );
+            camera.lookAt(lookTarget);
+        } else {
+            // Ha a malac kiesett, szabad megfigyelő kamera
+            const t = clock.elapsedTime * 0.2;
+            camera.position.set(Math.sin(t) * 20, 12, Math.cos(t) * 20);
+            camera.lookAt(0, 0.5, 0);
+        }
+
+        // 3. Összes malac (AI + távoli játékosok) frissítése és BŰZ RÉSZECSKÉK
+        pigMeshes.forEach((ent, id) => {
+            if (!ent.alive) return;
+
+            if (ent.isPlayer && id !== gameState.myId) {
+                const pData = gameState.players.get(id);
+                if (!pData) return;
+
+                // Ha gyakorló bot, AI-ként mozog a karámban
+                if (ent.isPracticeBot && gameState.isHost) {
+                    updateAiPigLogic(ent, dt, 2.7);
+                    pData.x = ent.group.position.x;
+                    pData.z = ent.group.position.z;
+                    pData.rotY = ent.group.rotation.y;
+                } else {
+                    // Távoli hálózati játékos interpolációja
+                    const prevX = ent.group.position.x;
+                    const prevZ = ent.group.position.z;
+                    ent.group.position.x += (pData.x - ent.group.position.x) * Math.min(1, dt * 12);
+                    ent.group.position.z += (pData.z - ent.group.position.z) * Math.min(1, dt * 12);
+                    ent.group.rotation.y = pData.rotY;
+                    ent.snuffleAnim = pData.snuffle ? 1 : 0;
+                    const moved = Math.hypot(ent.group.position.x - prevX, ent.group.position.z - prevZ) > 0.005;
+                    animatePigVisuals(ent, moved, dt);
+                }
+            } else if (!ent.isPlayer) {
+                if (gameState.isHost) {
+                    updateAiPigLogic(ent, dt, 2.4);
+                } else if (ent.targetNetPos) {
+                    const prevX = ent.group.position.x;
+                    const prevZ = ent.group.position.z;
+                    ent.group.position.lerp(ent.targetNetPos, Math.min(1, dt * 10));
+                    ent.group.rotation.y = ent.targetNetRot;
+                    const moved = Math.hypot(ent.group.position.x - prevX, ent.group.position.z - prevZ) > 0.005;
+                    animatePigVisuals(ent, moved, dt);
+                }
+            }
+
+            // BŰZ-JELZÉS (csak a játékos disznókon!)
+            if (ent.isPlayer) {
+                const movedDist = ent.group.position.distanceTo(ent.lastPos);
+                if (movedDist < 0.02) {
+                    ent.idleTime += dt;
+                } else {
+                    ent.idleTime = Math.max(0, ent.idleTime - dt * 2);
+                }
+                ent.lastPos.copy(ent.group.position);
+
+                // Bűz akkor indul be, ha:
+                // A) Aktív a periodikus 16 mp-es bűz-hullám, VAGY
+                // B) A játékos malac 7 másodpercnél tovább egy helyben szobrozik
+                const shouldStink = gameState.stinkWaveActive || ent.idleTime > 7.0;
+                if (shouldStink) {
+                    ent.stinkEmitAcc += dt;
+                    if (ent.stinkEmitAcc >= 0.24) {
+                        ent.stinkEmitAcc = 0;
+                        spawnStinkParticle(ent.group.position.x, 0, ent.group.position.z);
+                    }
+                }
+            }
+        });
+
+        updateStinkParticles(dt);
+        updateBulletTraces(dt);
+
+        // 4. Hálózati szinkronizáció (~15 Hz)
+        const now = performance.now();
+        if (now - gameState.lastNetworkSync > 65) {
+            gameState.lastNetworkSync = now;
+            if (gameState.isHost && !gameState.isSoloPractice) {
+                const aiArr = [];
+                pigMeshes.forEach((ent, id) => {
+                    if (!ent.isPlayer) {
+                        aiArr.push({
+                            id,
+                            x: Number(ent.group.position.x.toFixed(2)),
+                            z: Number(ent.group.position.z.toFixed(2)),
+                            rotY: Number(ent.group.rotation.y.toFixed(2)),
+                            snuffle: ent.snuffleAnim > 0
+                        });
+                    }
+                });
+                broadcastToAll({
+                    type: 'world_sync',
+                    roundTimeLeft: gameState.roundTimeLeft,
+                    stinkCycleTimer: gameState.stinkCycleTimer,
+                    stinkWaveActive: gameState.stinkWaveActive,
+                    ammo: gameState.ammo,
+                    players: Array.from(gameState.players.values()),
+                    aiPigs: aiArr
+                });
+            } else if (!gameState.isHost && hostConnection && hostConnection.open && me && me.role === 'pig' && me.alive) {
+                hostConnection.send({
+                    type: 'player_move',
+                    x: Number(me.x.toFixed(2)),
+                    z: Number(me.z.toFixed(2)),
+                    rotY: Number(me.rotY.toFixed(2)),
+                    snuffle: pigSnuffleTimer > 0
+                });
+            }
+            updateHUD();
+        }
+    }
+
+    // AI malacok természetes viselkedése (séta, megállás, turkálás, alkalmankénti röfögés)
+    function updateAiPigLogic(ent, dt, speed) {
+        ent.aiTimer -= dt;
+        if (ent.aiTimer <= 0) {
+            const roll = Math.random();
+            if (roll < 0.55) {
+                ent.aiState = 'walk';
+                ent.aiTimer = 2.0 + Math.random() * 4.5;
+                const tx = (Math.random() * 2 - 1) * (PEN_HALF - 1.8);
+                const tz = (Math.random() * 2 - 1) * (PEN_HALF - 1.8);
+                ent.targetPos.set(tx, 0, tz);
+            } else if (roll < 0.85) {
+                ent.aiState = 'idle';
+                ent.aiTimer = 1.5 + Math.random() * 3.0;
+            } else {
+                ent.aiState = 'snuffle';
+                ent.aiTimer = 1.4 + Math.random() * 1.5;
+                if (Math.random() < 0.18) sound.playOink(0.95 + Math.random() * 0.2);
+            }
+        }
+
+        let isMoving = false;
+        ent.snuffleAnim = ent.aiState === 'snuffle' ? 1 : 0;
+
+        if (ent.aiState === 'walk') {
+            const dx = ent.targetPos.x - ent.group.position.x;
+            const dz = ent.targetPos.z - ent.group.position.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > 0.35) {
+                isMoving = true;
+                const vx = (dx / dist) * speed;
+                const vz = (dz / dist) * speed;
+                const res = resolvePenCollision(
+                    ent.group.position.x + vx * dt,
+                    ent.group.position.z + vz * dt
+                );
+                ent.group.position.x = res.x;
+                ent.group.position.z = res.z;
+
+                const targetRot = Math.atan2(vx, vz);
+                let diff = targetRot - ent.group.rotation.y;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                ent.group.rotation.y += diff * Math.min(1, dt * 8);
+            } else {
+                ent.aiState = 'idle';
+                ent.aiTimer = 1.2 + Math.random() * 2;
+            }
+        }
+
+        animatePigVisuals(ent, isMoving, dt);
+    }
+
+    function gameLoop() {
+        requestAnimationFrame(gameLoop);
+        const dt = Math.min(0.05, clock.getDelta());
+        updateSimulation(dt);
+        renderer.render(scene, camera);
+    }
+
+    // ==========================================
+    // 10. UI ESEMÉNYEK ÉS MOBIL JOYSTICK
+    // ==========================================
+    function leaveRoomToMenu() {
+        if (peer) {
+            peer.destroy();
+            peer = null;
+        }
+        connections.clear();
+        hostConnection = null;
+        gameState.mode = 'menu';
+        clearAllEntities();
+
+        document.getElementById('lobby-view').classList.add('hidden');
+        document.getElementById('setup-view').classList.remove('hidden');
+        document.getElementById('game-hud').classList.add('hidden');
+        document.getElementById('gameover-overlay').classList.add('hidden');
+        document.getElementById('hunter-crosshair').classList.add('hidden');
+        document.getElementById('menu-overlay').classList.remove('hidden');
+    }
+
+    function setupUIListeners() {
+        document.getElementById('btn-create-room').addEventListener('click', createRoom);
+        document.getElementById('btn-join-room').addEventListener('click', joinRoom);
+        document.getElementById('btn-solo-practice').addEventListener('click', startSoloPractice);
+        document.getElementById('btn-leave-room').addEventListener('click', leaveRoomToMenu);
+
+        document.getElementById('btn-copy-code').addEventListener('click', () => {
+            const tempInput = document.createElement('input');
+            tempInput.value = gameState.roomCode;
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            document.execCommand('copy');
+            document.body.removeChild(tempInput);
+            showToast(`Szobakód másolva: ${gameState.roomCode}`, 'success');
+        });
+
+        document.getElementById('btn-start-game').addEventListener('click', () => {
+            if (gameState.isHost) beginMatchAsHost();
+        });
+
+        document.getElementById('btn-pig-oink').addEventListener('click', triggerPigOink);
+        document.getElementById('btn-pig-snuffle').addEventListener('click', triggerPigSnuffle);
+
+        document.getElementById('btn-toggle-sound').addEventListener('click', (e) => {
+            const on = sound.toggle();
+            e.target.textContent = on ? '🔊 Hang: BE' : '🔇 Hang: KI';
+        });
+
+        document.getElementById('btn-back-to-lobby').addEventListener('click', () => {
+            if (gameState.isSoloPractice) {
+                leaveRoomToMenu();
+            } else if (gameState.isHost) {
+                broadcastToAll({ type: 'return_lobby' });
+                openLobbyUI();
+            } else {
+                openLobbyUI();
+            }
+        });
+
+        // Mobil virtuális joystick kezelése
+        const joyBase = document.getElementById('mobile-controls');
+        const joyKnob = document.getElementById('mobile-joystick-knob');
+        let joyActive = false;
+
+        joyBase.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            joyActive = true;
+        }, { passive: false });
+
+        joyBase.addEventListener('touchmove', (e) => {
+            if (!joyActive) return;
+            e.preventDefault();
+            const touch = e.touches[0];
+            const rect = joyBase.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            const maxR = rect.width / 2 - 16;
+
+            let dx = touch.clientX - cx;
+            let dy = touch.clientY - cy;
+            const dist = Math.hypot(dx, dy);
+            if (dist > maxR) {
+                dx = (dx / dist) * maxR;
+                dy = (dy / dist) * maxR;
+            }
+            joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+            joystickVec.x = dx / maxR;
+            joystickVec.y = dy / maxR;
+        }, { passive: false });
+
+        const resetJoystick = () => {
+            joyActive = false;
+            joyKnob.style.transform = 'translate(0px, 0px)';
+            joystickVec.x = 0;
+            joystickVec.y = 0;
+        };
+        joyBase.addEventListener('touchend', resetJoystick);
+        joyBase.addEventListener('touchcancel', resetJoystick);
+    }
+
+    // Alkalmazás indítása az ablak betöltése után
+    window.onload = function () {
+        initThree();
+        setupUIListeners();
+        gameLoop();
+    };
+    </script>
+</body>
+</html>
